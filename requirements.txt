@@ -1,0 +1,8 @@
+pandas
+nltk
+gensim
+flask
+flask-cors
+deep-translator
+python-terrier
+rapidfuzz

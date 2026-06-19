@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+*.pyo
+DatasetIndex/
+DatasetIndex123/
+node_modules/
+build/
+.DS_Store
+Thumbs.db
+.ipynb_checkpoints/
+Food Images/
