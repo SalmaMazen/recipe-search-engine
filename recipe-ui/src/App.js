@@ -1,4 +1,4 @@
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 
 const translations = {
   en: {
@@ -9,6 +9,7 @@ const translations = {
     resultsFor: (q) => `Results for "${q}"`,
     noResults: "No recipes found. Try a different keyword.",
     loading: "Searching…",
+    translating: "Please wait…",
     backBtn: "← Back to search",
     ingredients: "Ingredients",
     instructions: "Instructions",
@@ -23,6 +24,7 @@ const translations = {
     resultsFor: (q) => `نتائج البحث عن "${q}"`,
     noResults: "لم يتم العثور على وصفات. جرّب كلمة مختلفة.",
     loading: "جارٍ البحث…",
+    translating: "يرجى الانتظار…",
     backBtn: "→ العودة إلى البحث",
     ingredients: "المكوّنات",
     instructions: "طريقة التحضير",
@@ -37,6 +39,7 @@ const translations = {
     resultsFor: (q) => `Resultados para "${q}"`,
     noResults: "No se encontraron recetas. Intenta con otra palabra.",
     loading: "Buscando…",
+    translating: "Por favor espera…",
     backBtn: "← Volver a la búsqueda",
     ingredients: "Ingredientes",
     instructions: "Instrucciones",
@@ -313,7 +316,7 @@ function RecipeCard({ recipe, t, onClick }) {
   );
 }
 
-function DetailPage({ recipe, t, onBack }) {
+function DetailPage({ recipe, t, onBack, loading }) {
   let ingredients = [];
   try {
     ingredients = JSON.parse(recipe.Ingredients.replace(/'/g, '"'));
@@ -337,8 +340,34 @@ function DetailPage({ recipe, t, onBack }) {
         margin: "0 auto",
         padding: "0 0 60px",
         direction: t.dir,
+        position: "relative",
       }}
     >
+      {loading && (
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            background: "rgba(253, 252, 240, 0.85)",
+            display: "flex",
+            alignItems: "flex-start",
+            paddingTop: 100,
+            justifyContent: "center",
+            zIndex: 50,
+            borderRadius: 20,
+          }}
+        >
+          <p
+            style={{
+              fontSize: 16,
+              color: COLORS.textMuted,
+              fontWeight: 600,
+            }}
+          >
+            {t.translating}
+          </p>
+        </div>
+      )}
       <button
         onClick={onBack}
         style={{
@@ -513,10 +542,11 @@ function DetailPage({ recipe, t, onBack }) {
 export default function App() {
   const [lang, setLang] = useState("en");
   const [query, setQuery] = useState("");
+  const [rawResults, setRawResults] = useState([]);
   const [results, setResults] = useState([]);
   const [loading, setLoading] = useState(false);
   const [searched, setSearched] = useState(false);
-  const [selectedRecipe, setSelectedRecipe] = useState(null);
+  const [selectedIndex, setSelectedIndex] = useState(null);
 
   const t = translations[lang];
 
@@ -530,11 +560,32 @@ export default function App() {
     return data.translated;
   };
 
+const translateResults = useCallback(
+    async (englishResults, targetLangCode) => {
+      if (targetLangCode === "en" || englishResults.length === 0) {
+        return englishResults;
+      }
+      const langNames = { ar: "Arabic", es: "Spanish" };
+      const targetLang = langNames[targetLangCode];
+      return Promise.all(
+        englishResults.map(async (item) => {
+          const [title, ingredients, instructions] = await Promise.all([
+            translateText(item.Title, targetLang, "from_english"),
+            translateText(item.Ingredients, targetLang, "from_english"),
+            translateText(item.Instructions, targetLang, "from_english"),
+          ]);
+          return { ...item, Title: title, Ingredients: ingredients, Instructions: instructions };
+        })
+      );
+    },
+    []
+  );
+
   const handleSearch = useCallback(
     async (q) => {
       setLoading(true);
       setSearched(false);
-      setSelectedRecipe(null);
+      setSelectedIndex(null);
       setQuery(q);
 
       try {
@@ -548,45 +599,45 @@ export default function App() {
         );
         const parsed = await response.json();
 
-        const langNames = { ar: "Arabic", es: "Spanish" };
-        const mapped = await Promise.all(
-          parsed.map(async (item) => {
-            if (lang !== "en") {
-              const targetLang = langNames[lang];
-              const [title, ingredients, instructions] = await Promise.all([
-                translateText(item.title, targetLang, "from_english"),
-                translateText(item.ingredients, targetLang, "from_english"),
-                translateText(item.instructions, targetLang, "from_english"),
-              ]);
-              return {
-                Title: title,
-                Image_Name: item.image_name,
-                Ingredients: ingredients,
-                Instructions: instructions,
-                score: item.score,
-              };
-            }
-            return {
-              Title: item.title,
-              Image_Name: item.image_name,
-              Ingredients: item.ingredients,
-              Instructions: item.instructions,
-              score: item.score,
-            };
-          })
-        );
+        const english = parsed.map((item) => ({
+          Title: item.title,
+          Image_Name: item.image_name,
+          Ingredients: item.ingredients,
+          Instructions: item.instructions,
+          score: item.score,
+        }));
 
-        setResults(mapped);
+        setRawResults(english);
+        const displayResults = await translateResults(english, lang);
+        setResults(displayResults);
       } catch (e) {
         console.error(e);
+        setRawResults([]);
         setResults([]);
       } finally {
         setLoading(false);
         setSearched(true);
       }
     },
-    [lang]
+    [lang, translateResults]
   );
+
+  useEffect(() => {
+    if (!searched || rawResults.length === 0) return;
+    let cancelled = false;
+    setLoading(true);
+    translateResults(rawResults, lang)
+      .then((translated) => {
+        if (!cancelled) setResults(translated);
+      })
+      .catch((e) => console.error(e))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [lang]);
 
   return (
     <div
@@ -627,7 +678,7 @@ export default function App() {
               cursor: "pointer",
             }}
             onClick={() => {
-              setSelectedRecipe(null);
+              setSelectedIndex(null);
               setSearched(false);
               setResults([]);
             }}
@@ -654,11 +705,12 @@ export default function App() {
       </header>
 
       <main style={{ padding: "40px 24px" }}>
-        {selectedRecipe ? (
+        {selectedIndex !== null && results[selectedIndex] ? (
           <DetailPage
-            recipe={selectedRecipe}
+            recipe={results[selectedIndex]}
             t={t}
-            onBack={() => setSelectedRecipe(null)}
+            loading={loading}
+            onBack={() => setSelectedIndex(null)}
           />
         ) : (
           <>
@@ -735,7 +787,7 @@ export default function App() {
                         key={i}
                         recipe={r}
                         t={t}
-                        onClick={setSelectedRecipe}
+                        onClick={() => setSelectedIndex(i)}
                       />
                     ))}
                   </div>
